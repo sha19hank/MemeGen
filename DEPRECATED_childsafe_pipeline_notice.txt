@@ -1,0 +1,25 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# DEPRECATION NOTICE
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# This notebook (childsafe-meme-genration-pipeline.ipynb) is DEPRECATED.
+#
+# REASON:
+# - Main code.ipynb is the canonical pipeline for the project.
+# - Redundant functionality (batch generation, SDXL local inference).
+# - Project consolidation: one pipeline, one source of truth.
+#
+# REUSABLE ELEMENTS EXTRACTED:
+# ✓ Batch generation loop with seeding → integrated into Main code.ipynb
+# ✓ Annotation schema → documented in meme_spec_library.py
+# ✓ Safety Gate enforcement → already present in Main code.ipynb
+#
+# ACTION:
+# - DO NOT USE this notebook for future work.
+# - All dataset generation should use Main code.ipynb.
+# - This file is kept for reference only and may be deleted.
+#
+# DATE: 2026-02-10
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Original content below (archival purposes only)

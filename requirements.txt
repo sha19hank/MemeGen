@@ -1,0 +1,8 @@
+# Minimal runtime deps for local CUDA generation via diffusers
+# Install a CUDA-enabled torch build separately (see README).
+
+diffusers>=0.30.0
+transformers>=4.38.0
+accelerate>=0.27.0
+safetensors>=0.4.0
+pillow>=10.0.0

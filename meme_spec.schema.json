@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/meme_spec.schema.json",
+  "title": "MemeSpec",
+  "description": "Canonical, traceable specification for one child-safe educational meme instance (problem + resolution). Designed for public, research-grade datasets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "topic_id",
+    "age_band",
+    "wrong_behavior",
+    "right_behavior",
+    "style",
+    "character_type"
+  ],
+  "properties": {
+    "spec_version": {
+      "type": "string",
+      "description": "Schema version of the spec payload.",
+      "default": "1.0.0"
+    },
+    "spec_id": {
+      "type": "string",
+      "description": "Stable unique identifier for this MemeSpec (e.g., UUID). Enables strict traceability.",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "topic_id": {
+      "type": "string",
+      "description": "Topic identifier used to group concepts (e.g., civic_sense.queueing, online_safety.privacy).",
+      "minLength": 3,
+      "maxLength": 120,
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    },
+    "age_band": {
+      "type": "string",
+      "description": "Target age band. Controls language simplicity and emotional intensity.",
+      "enum": [
+        "7-10",
+        "11-14"
+      ]
+    },
+    "wrong_behavior": {
+      "type": "string",
+      "description": "A brief, age-appropriate description of the harmful/wrong behavior (problem framing). Must be non-graphic.",
+      "minLength": 5,
+      "maxLength": 220
+    },
+    "right_behavior": {
+      "type": "string",
+      "description": "A brief, age-appropriate description of the safe/ethical alternative (resolution framing). Must be empowering and non-violent.",
+      "minLength": 5,
+      "maxLength": 220
+    },
+    "style": {
+      "type": "string",
+      "description": "Visual style family. Prefer clearly illustrated styles for child safety and public release.",
+      "enum": [
+        "illustration",
+        "cartoon",
+        "comic",
+        "3d_toy",
+        "flat_vector"
+      ]
+    },
+    "character_type": {
+      "type": "string",
+      "description": "Primary character category. Default policy forbids humans for this dataset.",
+      "enum": [
+        "animal",
+        "fantasy_creature",
+        "robot",
+        "object_mascot"
+      ]
+    },
+    "panel_format": {
+      "type": "string",
+      "description": "Panel structure that encodes problem vs resolution.",
+      "enum": [
+        "two_panel_split"
+      ],
+      "default": "two_panel_split"
+    },
+    "panel_order": {
+      "type": "string",
+      "description": "Which side/top shows wrong vs right behavior.",
+      "enum": [
+        "wrong_then_right",
+        "right_then_wrong"
+      ],
+      "default": "wrong_then_right"
+    },
+    "caption_mode": {
+      "type": "string",
+      "description": "Whether captions are included (captions must be age-appropriate if enabled).",
+      "enum": [
+        "none",
+        "short_captions"
+      ],
+      "default": "none"
+    },
+    "captions": {
+      "type": "object",
+      "description": "Optional short captions; keep simple and non-graphic.",
+      "additionalProperties": false,
+      "properties": {
+        "wrong_caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "right_caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        }
+      }
+    },
+    "safety_notes": {
+      "type": "string",
+      "description": "Optional internal notes for safety reviewers (not rendered).",
+      "minLength": 0,
+      "maxLength": 400
+    },
+    "language": {
+      "type": "string",
+      "description": "BCP-47 language tag for captions/spec text.",
+      "default": "en"
+    },
+    "source": {
+      "type": "string",
+      "description": "Where this spec came from (manual, curriculum, workshop, etc.).",
+      "enum": [
+        "manual",
+        "curriculum",
+        "workshop",
+        "research_team"
+      ],
+      "default": "manual"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "caption_mode": { "const": "short_captions" } },
+        "required": ["caption_mode"]
+      },
+      "then": {
+        "required": ["captions"]
+      }
+    }
+  ]
+}

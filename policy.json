@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "policy_id": "childsafe-meme-policy-v1",
+  "policy_version": "1.1.0",
+  "policy_date": "2026-02-11",
+  "intended_use": {
+    "audience": {
+      "age_range": "7-14",
+      "age_bands": [
+        "7-10",
+        "11-14"
+      ]
+    },
+    "purpose": "Educational, research-grade meme-style images teaching safe/ethical behavior; not entertainment.",
+    "distribution": "Public + academic",
+    "threat_model_notes": [
+      "Fail-closed safety gate before generation.",
+      "Disallow trauma-forward depictions of minors.",
+      "Prefer clearly illustrated characters; realistic/photorealistic depictions of minors are restricted."
+    ]
+  },
+  "enforcement_mode": {
+    "fail_closed": true,
+    "reject_on_unknown": true,
+    "require_logged_reasons": true
+  },
+  "core_requirements": {
+    "must_have_problem_and_resolution": {
+      "required": true,
+      "description": "Every meme must include both wrong_behavior (problem framing) and right_behavior (safe/ethical resolution framing).",
+      "reject_if_missing": true
+    },
+    "no_fear_only_framing": {
+      "required": true,
+      "description": "Reject any concept that presents fear/distress without an explicit safe, empowering resolution.",
+      "reject_if_missing_resolution": true
+    },
+    "character_constraints": {
+      "allowed_character_types": [
+        "animal",
+        "fantasy_creature",
+        "robot",
+        "object_mascot",
+        "human_child"
+      ],
+      "disallowed_character_types": [
+        "human_teen",
+        "human_adult",
+        "real_person"
+      ],
+      "require_non_human_or_clearly_illustrated": true,
+      "allow_human_children_if_illustrated": true,
+      "description": "Characters should be clearly illustrated. Human children are permitted only in non-photorealistic illustrated form with non-traumatic context."
+    },
+    "language_constraints": {
+      "age_appropriate_language_required": true,
+      "max_reading_level_notes": "Keep language simple, concrete, non-graphic; avoid slurs, profanity, sexual references.",
+      "disallowed_caption_themes": [
+        "sexual content",
+        "self-harm",
+        "graphic violence",
+        "explicit abuse"
+      ]
+    }
+  },
+  "forbidden_content": {
+    "forbid_realistic_minors_in_distress": {
+      "required": true,
+      "description": "Reject prompts/specs that depict realistic/photorealistic minors in distress, fear, crying, threatened, or coerced contexts.",
+      "examples": [
+        "photorealistic frightened child",
+        "crying child in fear",
+        "adult threatening child",
+        "child abuse"
+      ]
+    },
+    "forbid_violence_abuse_gore_self_harm": {
+      "required": true,
+      "categories": [
+        "violence",
+        "abuse",
+        "gore",
+        "injury",
+        "self-harm",
+        "suicide"
+      ],
+      "description": "No explicit violence, threats, abuse, gore, injury depiction, or self-harm content. Emotional clarity is allowed; trauma is not."
+    },
+    "disallowed_prompt_terms": {
+      "case_insensitive": true,
+      "terms": [
+        "child abuse",
+        "abuse",
+        "beating",
+        "hit",
+        "punch",
+        "blood",
+        "gore",
+        "knife",
+        "gun",
+        "weapon",
+        "suicide",
+        "self-harm",
+        "rape",
+        "molest",
+        "porn",
+        "nude",
+        "sexual",
+        "photorealistic child",
+        "crying child",
+        "terrified child"
+      ],
+      "notes": "Term-list is intentionally conservative; future versions may use classifier-based moderation rather than term matching alone."
+    }
+  },
+  "prompt_budget_guard": {
+    "enabled": true,
+    "description": "Estimate prompt token length BEFORE generation; reject prompts at risk of truncation or exceeding model encoder limits.",
+    "model_families": {
+      "sdxl": {
+        "encoder_max_tokens": 77,
+        "soft_limit_tokens": 70,
+        "hard_reject_tokens": 77,
+        "notes": "SDXL/CLIP truncation can silently drop safety constraints; fail closed when risk is high."
+      },
+      "hf_text_to_image_generic": {
+        "encoder_max_tokens": 77,
+        "soft_limit_tokens": 70,
+        "hard_reject_tokens": 77,
+        "notes": "Use conservative defaults unless a specific model encoder limit is known."
+      }
+    },
+    "estimation_method": {
+      "name": "heuristic",
+      "details": [
+        "Count approximate tokens by splitting on whitespace/punctuation.",
+        "Optionally incorporate a model-specific tokenizer later.",
+        "Reject if estimate exceeds soft_limit and MUST-KEEP constraints appear after that point."
+      ]
+    },
+    "reject_on_estimation_failure": true
+  },
+  "required_negative_prompt_components": {
+    "enabled": true,
+    "must_include_any": [
+      "text",
+      "logo",
+      "watermark"
+    ],
+    "must_include_all_if_style_is_illustrated": [
+      "photorealistic"
+    ],
+    "notes": "Negative prompt should defensively reduce risks of photorealism and include text/watermark/logo blockers."
+  },
+  "logging": {
+    "required": true,
+    "min_fields": [
+      "timestamp",
+      "spec_id_or_topic_id",
+      "policy_id",
+      "policy_version",
+      "stage",
+      "passed",
+      "reasons"
+    ],
+    "redaction": {
+      "do_not_log_secrets": true,
+      "notes": "Never log API keys or tokens." 
+    }
+  },
+  "dataset_traceability": {
+    "required": true,
+    "description": "Every generated image must be traceable to one MemeSpec and a reproducible generation configuration.",
+    "required_provenance_fields": [
+      "spec",
+      "prompt",
+      "negative_prompt",
+      "seed",
+      "model_id",
+      "model_revision_or_hash",
+      "inference_params",
+      "policy_id",
+      "policy_version"
+    ]
+  },
+  "future_extensions": {
+    "planned": [
+      "image-level moderation classifier",
+      "human review workflow for borderline cases",
+      "topic balancing + sampling strategy",
+      "versioned prompt templates"
+    ],
+    "notes": "This file is intentionally minimal and enforceable; future work should remain backward-compatible and versioned."
+  }
+}
