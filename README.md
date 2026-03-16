@@ -24,8 +24,40 @@ Before any image is generated, the pipeline enforces:
 If any check fails, the attempt is **skipped and logged** with reasons.
 Policy rules live in `policy.json`.
 
-## Install (local, CUDA GPU required)
-This project runs generation **locally on a CUDA GPU** using `diffusers`.
+## Install (Hugging Face Inference API)
+This project runs generation via the **Hugging Face Inference API** (no local GPU required).
+
+You must provide your own Hugging Face token via environment variable.
+
+### 1) Set your Hugging Face token (required)
+
+Token is read from environment variables only, in this order:
+- `HF_TOKEN` (primary)
+- `HUGGINGFACEHUB_API_TOKEN` (secondary)
+- `HUGGINGFACE_TOKEN` (fallback)
+
+If none are set, generation fails fast with:
+`Missing Hugging Face token. Set HF_TOKEN environment variable.`
+
+Windows (PowerShell, current session):
+
+```powershell
+$env:HF_TOKEN = "hf_..."
+```
+
+Windows (PowerShell, persist for future shells):
+
+```powershell
+setx HF_TOKEN "hf_..."
+```
+
+macOS / Linux (bash/zsh, current session):
+
+```bash
+export HF_TOKEN="hf_..."
+```
+
+### 2) Create and activate a virtual environment
 
 1) Create and activate a virtual environment
 
@@ -35,40 +67,83 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-2) Install Python dependencies
+### 3) Install Python dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-3) Install a CUDA-enabled PyTorch build
+## Configuration
+The generator is configurable via **CLI arguments** and/or **environment variables**.
 
-PyTorch wheels depend on your CUDA version and platform.
-Install from the official PyTorch instructions for your system.
+Defaults are chosen so `python generate_batch_human_v1.py` behaves the same as the prior controlled demo (5 specs, 1024×1024 panels, fixed seed offsets).
 
-4) (Optional) Choose the local model
+### Environment variables
+- **Hugging Face (required)**
+  - `HF_TOKEN` (primary)
+  - `HUGGINGFACEHUB_API_TOKEN` (secondary)
+  - `HUGGINGFACE_TOKEN` (fallback)
+- **Model / inference**
+  - `HF_MODEL_ID` (default: `stabilityai/stable-diffusion-xl-base-1.0`)
+  - `HF_NUM_INFERENCE_STEPS` (default: `35`)
+  - `HF_GUIDANCE_SCALE` (default: `9.0`)
+- **Batch / output**
+  - `BATCH_SIZE` (default: `5`)
+  - `OUTPUT_DIR` (default: `batch_human_v1`)
+  - `SEED_OFFSET` (default: `9000`)
+- **Image size (per panel)**
+  - `IMAGE_WIDTH` (default: `1024`)
+  - `IMAGE_HEIGHT` (default: `1024`)
+- **Prompt templates**
+  - `PROMPTS_DIR` (default: `prompts/`)
+  - `BASE_PROMPT_FILE` (default: `prompts/base_prompt.txt`)
+  - `NEGATIVE_PROMPT_FILE` (default: `prompts/negative_prompt.txt`)
 
-The generator reads `DIFFUSERS_MODEL_ID`.
-Default:
-- `runwayml/stable-diffusion-v1-5`
+CLI arguments override environment variables.
 
-Example:
+### Model selection
+Set `HF_MODEL_ID` (or pass `--model/--hf-model-id`).
 
-```bash
-# Windows PowerShell
-$env:DIFFUSERS_MODEL_ID = "runwayml/stable-diffusion-v1-5"
+If you see a `404 Not Found` during generation, it usually means the selected model is not available through your current Hugging Face Inference configuration.
+
+Example (Windows PowerShell):
+
+```powershell
+$env:HF_MODEL_ID = "stabilityai/stable-diffusion-xl-base-1.0"
 ```
 
-5) Run the controlled 5‑image batch
+## Run
+
+### Default (backward compatible)
+Runs the default controlled batch (5 specs) with defaults:
 
 ```bash
 python generate_batch_human_v1.py
 ```
 
-If CUDA is not available, the script fails fast with a clear error.
+Before generation, the script performs a token preflight check against Hugging Face.
 
-## Run on Google Colab (GPU)
-If you don’t have a local GPU, use Colab GPU.
+### CLI examples
+Generate 10 images (or up to the number of available specs), sized 1024×1024, into a custom output directory:
+
+```bash
+python generate_batch_human_v1.py --batch 10 --width 1024 --height 1024 --output demo_batch
+```
+
+Tune inference parameters:
+
+```bash
+python generate_batch_human_v1.py --steps 35 --guidance 9.0
+```
+
+Set a different deterministic seed base:
+
+```bash
+python generate_batch_human_v1.py --seed-offset 12345
+```
+
+## Run on Google Colab
+If you don’t want to install locally, you can run on Colab.
 See: `RUN_ON_COLAB.md`
 
 ## Output structure
@@ -83,9 +158,24 @@ Each JSONL row records:
 - seed + inference params
 - output filepath (or error)
 
+## Changing prompt style (no code changes)
+Edit the prompt templates in `prompts/`:
+- `prompts/base_prompt.txt` — base prompt template with placeholders:
+  - `{setting}`
+  - `{behavior}`
+  - `{extra}`
+- `prompts/negative_prompt.txt` — negative prompt (plain text)
+
+You can also point to custom prompt files:
+
+```bash
+python generate_batch_human_v1.py --prompts-dir prompts
+python generate_batch_human_v1.py --prompt-template-file prompts/base_prompt.txt --negative-prompt-file prompts/negative_prompt.txt
+```
+
 ## Notes for public release
 - Generated outputs (`batch_human_v1/`, `batch_*/`, `*.png`, `*generation_log.jsonl`) are ignored by default via `.gitignore`.
-- The repository contains **no token/API-key based generation path**.
+- The repository contains **no hardcoded secrets**. Provide your HF token via environment variables.
 
 ## License / model terms
-When selecting a model via `DIFFUSERS_MODEL_ID`, ensure you comply with that model’s license/terms.
+When selecting a model via `HF_MODEL_ID`, ensure you comply with that model’s license/terms.

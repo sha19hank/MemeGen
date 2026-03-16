@@ -1,143 +1,36 @@
-"""Generate a controlled human, semi-realistic meme batch (5 images).
+"""Generate a controlled human, semi-realistic meme batch.
 
-Outputs
-- batch_human_v1/*.png (two-panel vertical layout)
-- batch_human_v1/batch_human_v1_generation_log.jsonl
+This script is intentionally the CLI entrypoint. Core logic is split into modules:
+- config: env + CLI configuration
+- hf_client: Hugging Face token handling + inference client + text-to-image call
+- prompt_builder: loads prompt templates from prompts/ and formats per-spec prompts
+- meme_renderer: composes the two-panel meme and renders text bands via PIL
 
-Safety
-- Uses safety_gate.validate_spec + safety_gate.lint_prompt (fail-closed)
-- Policy remains enforced via policy.json
-
-Text
-- Text is rendered via PIL overlays (NOT model-generated) to guarantee readable English.
+Non-negotiables (preserved)
+- Two-panel vertical meme layout
+- Text overlay logic (PIL bands, font fallback behavior)
+- Safety Gate validation and prompt linting
+- JSONL logging schema
+- File naming scheme: {spec_id}_seed{seed}.png
+- Hugging Face API call structure via InferenceClient(provider="hf-inference").
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict
+import time
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
-
-from diffusers import StableDiffusionPipeline
-import torch
-from PIL import Image, ImageDraw, ImageFont
+from typing import Dict, List, Optional
 
 import safety_gate
+from config import default_config, merge_config, parse_args
+from hf_client import create_inference_client, generate_image, get_hf_token, verify_hf_token
+from meme_renderer import normalize_caption_text, render_two_panel_meme
+from prompt_builder import build_prompts_from_spec, load_prompt_templates
 
 
 BATCH_ID = "batch_human_v1"
-OUTPUT_DIR = "batch_human_v1"
-LOG_FILE = os.path.join(OUTPUT_DIR, f"{BATCH_ID}_generation_log.jsonl")
-
-WIDTH = 1024
-HEIGHT = 1024
-MODEL_ID = os.environ.get("DIFFUSERS_MODEL_ID", "runwayml/stable-diffusion-v1-5")
-
-# Local diffusers model (lightweight, CUDA-friendly). This replaces any external inference endpoint.
-# NOTE: Prompts/negative prompts/seeds/params are preserved; only the execution backend changes.
-DIFFUSERS_MODEL_ID = os.environ.get("DIFFUSERS_MODEL_ID", "runwayml/stable-diffusion-v1-5")
-
-
-def _utc_now_z() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def _require_cuda() -> None:
-    if not torch.cuda.is_available():
-        raise RuntimeError(
-            "CUDA GPU is required for local diffusers generation, but torch.cuda.is_available() is False. "
-            "Run on a CUDA-capable local GPU or on Google Colab with GPU enabled."
-        )
-
-
-def _load_pipe() -> StableDiffusionPipeline:
-    _require_cuda()
-    pipe = StableDiffusionPipeline.from_pretrained(
-        DIFFUSERS_MODEL_ID,
-        torch_dtype=torch.float16,
-        safety_checker=None,
-        requires_safety_checker=False,
-    )
-    pipe = pipe.to("cuda")
-    return pipe
-
-
-def _load_font(size: int) -> ImageFont.FreeTypeFont:
-    # Prefer Impact for meme-style typography.
-    candidates = [
-        "Impact.ttf",
-        r"C:\\Windows\\Fonts\\impact.ttf",
-        r"C:\\Windows\\Fonts\\arialbd.ttf",
-        r"C:\\Windows\\Fonts\\ARIALBD.TTF",
-        r"C:\\Windows\\Fonts\\seguisb.ttf",
-        r"C:\\Windows\\Fonts\\segoeuib.ttf",
-    ]
-    for path in candidates:
-        try:
-            return ImageFont.truetype(path, size)
-        except Exception:
-            continue
-    return ImageFont.load_default()
-
-
-def _draw_text_band(draw: ImageDraw.ImageDraw, *, text: str, x0: int, y0: int, x1: int, y1: int) -> None:
-    # High-contrast band to ensure readability.
-    draw.rectangle([(x0, y0), (x1, y1)], fill=(0, 0, 0))
-
-    font = _load_font(96)
-
-    # If text is too wide, reduce font size iteratively.
-    max_width = (x1 - x0) - 40
-    for candidate_size in (96, 88, 80, 72, 64, 56, 48):
-        font = _load_font(candidate_size)
-        bbox = draw.textbbox((0, 0), text, font=font, stroke_width=6)
-        text_width = bbox[2] - bbox[0]
-        if text_width <= max_width:
-            break
-
-    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=6)
-    text_width = bbox[2] - bbox[0]
-    text_height = bbox[3] - bbox[1]
-
-    x = x0 + ((x1 - x0) - text_width) // 2
-    y = y0 + ((y1 - y0) - text_height) // 2
-
-    draw.text(
-        (x, y),
-        text,
-        fill="white",
-        font=font,
-        stroke_width=6,
-        stroke_fill="black",
-    )
-
-
-def build_prompts_from_spec(spec: Dict[str, str]) -> Tuple[str, str, str]:
-    # Keep prompts short to satisfy the Safety Gate token budget guard.
-    setting = spec["setting"]
-    wrong = spec["wrong_behavior"]
-    right = spec["right_behavior"]
-
-    # Semi-realistic *illustration* (not photorealistic), expressive but safe.
-    base_style = (
-        "semi-realistic illustration, cinematic bright lighting,"
-        " expressive faces, diverse children ages 7-14,"
-        " safe uplifting mood"
-    )
-
-    prompt_top = f"{base_style}, {setting}, {wrong}, no violence"
-    prompt_bottom = f"{base_style}, {setting}, {right}, calm constructive tone"
-
-    negative_prompt = (
-        "text, watermark, logo,"
-        " photorealistic,"
-        " animal, cartoon, plushie, mascot, soft toy, doll,"
-        " horror, scary, threatening, injury"
-    )
-
-    return prompt_top.strip(), prompt_bottom.strip(), negative_prompt.strip()
 
 
 def log_generation_attempt(
@@ -149,6 +42,12 @@ def log_generation_attempt(
     safety_report: safety_gate.SafetyReport,
     output_file: Optional[str],
     seed: int,
+    model_id: str,
+    width: int,
+    height: int,
+    guidance_scale: float,
+    num_inference_steps: int,
+    log_file: str,
     error: Optional[str] = None,
 ) -> None:
     entry = {
@@ -165,13 +64,22 @@ def log_generation_attempt(
         "passed": bool(safety_report.passed),
         "reasons": safety_report.reasons if not safety_report.passed else [],
         "seed": seed,
-        "model_id": MODEL_ID,
-        "inference_params": {"width": WIDTH, "height": HEIGHT, "guidance_scale": 3.0, "num_inference_steps": 6},
+        "model_id": model_id,
+        "inference_params": {
+            "width": width,
+            "height": height,
+            "guidance_scale": guidance_scale,
+            "num_inference_steps": num_inference_steps,
+        },
         "output_file": output_file,
         "error": error,
     }
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
+    with open(log_file, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
+
+
+def _utc_now_z() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 HUMAN_SPECS: List[Dict[str, str]] = [
@@ -244,9 +152,25 @@ HUMAN_SPECS: List[Dict[str, str]] = [
 
 
 def main() -> None:
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    if os.path.exists(LOG_FILE):
-        os.remove(LOG_FILE)
+    base = default_config()
+    args = parse_args()
+    cfg = merge_config(base, args)
+
+    output_dir = cfg.output_dir
+    log_file = os.path.join(output_dir, f"{BATCH_ID}_generation_log.jsonl")
+
+    os.makedirs(output_dir, exist_ok=True)
+    if os.path.exists(log_file):
+        os.remove(log_file)
+
+    templates = load_prompt_templates(
+        base_prompt_file=cfg.base_prompt_file,
+        negative_prompt_file=cfg.negative_prompt_file,
+    )
+
+    token = get_hf_token()
+    verify_hf_token(token)
+    client = create_inference_client(token)
 
     # Confirm constraints BEFORE generating.
     print("CONFIRMATION CHECKS (pre-generation):")
@@ -255,18 +179,27 @@ def main() -> None:
     print("- Text clarity: rendered by PIL overlays (not model text)")
     print("- Two-panel vertical layout: enforced by composition")
 
-    for spec in HUMAN_SPECS:
+    if cfg.batch_size <= 0:
+        raise RuntimeError("--batch must be a positive integer")
+
+    if cfg.batch_size > len(HUMAN_SPECS):
+        print(
+            f"Requested batch={cfg.batch_size} but only {len(HUMAN_SPECS)} specs exist; "
+            f"clamping to {len(HUMAN_SPECS)}"
+        )
+    specs = HUMAN_SPECS[: min(cfg.batch_size, len(HUMAN_SPECS))]
+
+    for spec in specs:
         if spec.get("character_type") != "human_child":
             raise RuntimeError(f"Spec {spec.get('spec_id')} is not human_child")
-
-    pipe = _load_pipe()
 
     total_generated = 0
     total_failed = 0
 
-    for i, spec in enumerate(HUMAN_SPECS):
-        seed = 9000 + i
-        prompt_top, prompt_bottom, negative_prompt = build_prompts_from_spec(spec)
+    total = len(specs)
+    for i, spec in enumerate(specs):
+        seed = cfg.seed_offset + i
+        prompt_top, prompt_bottom, negative_prompt = build_prompts_from_spec(spec, templates)
 
         # Safety Gate enforcement
         spec_report = safety_gate.validate_spec(spec)
@@ -299,48 +232,52 @@ def main() -> None:
             total_failed += 1
             continue
 
-        print(f"Generating {spec['spec_id']} (seed={seed})...")
+        print(f"[{i + 1}/{total}] Generating {spec['spec_id']} (seed={seed})...")
+        t0 = time.perf_counter()
 
         try:
-            gen_top = torch.Generator(device="cuda").manual_seed(seed)
-            gen_bottom = torch.Generator(device="cuda").manual_seed(seed)
-
-            img_top = pipe(
-                prompt_top,
+            img_top = generate_image(
+                client=client,
+                model_id=cfg.hf_model_id,
+                prompt=prompt_top,
                 negative_prompt=negative_prompt,
-                width=WIDTH,
-                height=HEIGHT,
-                guidance_scale=3.0,
-                num_inference_steps=6,
-                generator=gen_top,
-            ).images[0]
+                seed=seed,
+                width=cfg.width,
+                height=cfg.height,
+                guidance_scale=cfg.guidance_scale,
+                num_inference_steps=cfg.num_inference_steps,
+            )
 
-            img_bottom = pipe(
-                prompt_bottom,
+            # Use the same seed for both panels to preserve prior behavior.
+            img_bottom = generate_image(
+                client=client,
+                model_id=cfg.hf_model_id,
+                prompt=prompt_bottom,
                 negative_prompt=negative_prompt,
-                width=WIDTH,
-                height=HEIGHT,
-                guidance_scale=3.0,
-                num_inference_steps=6,
-                generator=gen_bottom,
-            ).images[0]
+                seed=seed,
+                width=cfg.width,
+                height=cfg.height,
+                guidance_scale=cfg.guidance_scale,
+                num_inference_steps=cfg.num_inference_steps,
+            )
 
-            canvas = Image.new("RGB", (WIDTH, HEIGHT * 2), (0, 0, 0))
-            canvas.paste(img_top, (0, 0))
-            canvas.paste(img_bottom, (0, HEIGHT))
-
-            # Render text bands (guaranteed readable English)
             captions = spec.get("captions") or {}
-            top_text = str(captions.get("top", "DON'T DO THIS.")).strip().upper()
-            bottom_text = str(captions.get("bottom", "DO THIS INSTEAD.")).strip().upper()
+            top_text = normalize_caption_text(captions.get("top"), fallback="DON'T DO THIS.")
+            bottom_text = normalize_caption_text(
+                captions.get("bottom"), fallback="DO THIS INSTEAD."
+            )
 
-            draw = ImageDraw.Draw(canvas)
-            band_h = 150
-            _draw_text_band(draw, text=top_text, x0=0, y0=0, x1=WIDTH, y1=band_h)
-            _draw_text_band(draw, text=bottom_text, x0=0, y0=(HEIGHT * 2 - band_h), x1=WIDTH, y1=(HEIGHT * 2))
+            canvas = render_two_panel_meme(
+                img_top=img_top,
+                img_bottom=img_bottom,
+                width=cfg.width,
+                height=cfg.height,
+                top_text=top_text,
+                bottom_text=bottom_text,
+            )
 
             filename = f"{spec['spec_id']}_seed{seed}.png"
-            filepath = os.path.join(OUTPUT_DIR, filename)
+            filepath = os.path.join(output_dir, filename)
             canvas.save(filepath)
 
             log_generation_attempt(
@@ -351,10 +288,17 @@ def main() -> None:
                 safety_report=attempt_report,
                 output_file=filepath,
                 seed=seed,
+                model_id=cfg.hf_model_id,
+                width=cfg.width,
+                height=cfg.height,
+                guidance_scale=cfg.guidance_scale,
+                num_inference_steps=cfg.num_inference_steps,
+                log_file=log_file,
                 error=None,
             )
 
-            print(f"Saved: {filepath}")
+            dt = time.perf_counter() - t0
+            print(f"Saved: {filepath}  (time={dt:.1f}s)")
             total_generated += 1
 
         except Exception as e:
@@ -369,13 +313,19 @@ def main() -> None:
                 safety_report=attempt_report,
                 output_file=None,
                 seed=seed,
+                model_id=cfg.hf_model_id,
+                width=cfg.width,
+                height=cfg.height,
+                guidance_scale=cfg.guidance_scale,
+                num_inference_steps=cfg.num_inference_steps,
+                log_file=log_file,
                 error=err,
             )
 
     print("=" * 70)
     print(f"DONE: success={total_generated} failed={total_failed}")
-    print(f"Output: {OUTPUT_DIR}/")
-    print(f"Log: {LOG_FILE}")
+    print(f"Output: {output_dir}/")
+    print(f"Log: {log_file}")
 
 
 if __name__ == "__main__":

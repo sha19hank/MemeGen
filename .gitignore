@@ -28,6 +28,9 @@ batch_human_v1/
 Memegenerated/
 *.png
 *generation_log.jsonl
+*_log.jsonl
+batch_*/**/*.jsonl
+batch_human_v1/*.jsonl
 
 # Optional local caches
 .cache/

@@ -1,8 +1,5 @@
-# Minimal runtime deps for local CUDA generation via diffusers
-# Install a CUDA-enabled torch build separately (see README).
+# Minimal runtime deps for Hugging Face Inference API generation
 
-diffusers>=0.30.0
-transformers>=4.38.0
-accelerate>=0.27.0
-safetensors>=0.4.0
+requests>=2.32.0
+huggingface_hub>=0.24.0
 pillow>=10.0.0
